@@ -2,10 +2,10 @@
 # Creates the Sebha app in ./sebha (Android). Run: bash make_sebha.sh
 set -euo pipefail
 [ -e sebha ] && { echo "A 'sebha' folder already exists here."; exit 1; }
-flutter create --org com.ANUBIS --project-name sebha --platforms android sebha
+flutter create --org com.anubis --project-name sebha --platforms android sebha
 cd sebha
 rm -rf test
-K=android/app/src/main/kotlin/com/ANUBIS/sebha
+K=android/app/src/main/kotlin/com/anubis/sebha
 
 cat > lib/main.dart <<'EOF'
 import 'dart:math';
@@ -138,7 +138,7 @@ class Beads extends CustomPainter {
 EOF
 
 cat > $K/SebhaService.kt <<'EOF'
-package com.ANUBIS.sebha
+package com.anubis.sebha
 
 import android.app.*
 import android.content.Context
@@ -192,7 +192,7 @@ object Counter {
 class SebhaService : Service() {
     private var session: MediaSession? = null
     private var silence: AudioTrack? = null
-    private var held = false
+    private var last = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -206,9 +206,12 @@ class SebhaService : Service() {
     private fun startSession() {
         val volume = object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
             override fun onAdjustVolume(direction: Int) {
-                // 0 means the button was released; count once per press.
-                if (direction == 0) held = false
-                else if (!held) { held = true; Counter.add(this@SebhaService) }
+                // Don't wait for a release event: some phones never send it
+                // with the screen off. The time gap ignores key repeats.
+                if (direction == 0) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - last > 150) Counter.add(this@SebhaService)
+                last = now
             }
         }
         session = MediaSession(this, "sebha").apply {
@@ -255,7 +258,7 @@ class SebhaService : Service() {
 EOF
 
 cat > $K/MainActivity.kt <<'EOF'
-package com.ANUBIS.sebha
+package com.anubis.sebha
 
 import android.content.Intent
 import android.os.Build
@@ -315,6 +318,29 @@ perms = ''.join(f'    <uses-permission android:name="android.permission.{n}"/>\n
 s = s.replace('    <application', perms + '    <application', 1)
 s = s.replace('    </application>', '        <service android:name=".SebhaService" android:exported="false"\n            android:foregroundServiceType="mediaPlayback"/>\n    </application>', 1)
 open(p, 'w').write(s)
+EOF
+
+# App icon: a ring of gold beads on green (Android 8 and newer).
+python3 - <<'EOF'
+import math, os
+res = 'android/app/src/main/res'
+os.makedirs(res + '/mipmap-anydpi-v26', exist_ok=True)
+dots = ''
+for i in range(11):
+    a = 2 * math.pi * i / 11 - math.pi / 2
+    x, y = 54 + 26 * math.cos(a), 54 + 26 * math.sin(a)
+    r = 9 if i == 0 else 6
+    dots += f'M{x-r:.1f},{y:.1f}a{r},{r} 0 1,0 {2*r},0a{r},{r} 0 1,0 -{2*r},0z'
+ns = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+open(res + '/drawable/ic_beads.xml', 'w').write(
+    f'<vector {ns} android:width="108dp" android:height="108dp" '
+    'android:viewportWidth="108" android:viewportHeight="108">'
+    f'<path android:fillColor="#E0A84E" android:pathData="{dots}"/></vector>')
+open(res + '/values/ic_color.xml', 'w').write(
+    '<resources><color name="ic_bg">#0E3B36</color></resources>')
+open(res + '/mipmap-anydpi-v26/ic_launcher.xml', 'w').write(
+    f'<adaptive-icon {ns}><background android:drawable="@color/ic_bg"/>'
+    '<foreground android:drawable="@drawable/ic_beads"/></adaptive-icon>')
 EOF
 
 echo "Done. Now: cd sebha && flutter run"
